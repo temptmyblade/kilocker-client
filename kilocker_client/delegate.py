@@ -25,6 +25,7 @@ import time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from . import __version__, meter, tickets, wire
+from .net import keepalive
 from .http1 import ResponseParser
 from .servercheck import CheckError, default_roots, verify_handshake
 from .tls import ResponseReader, app_aad, body_chunks, seal_body_record
@@ -143,6 +144,7 @@ class KiLocker:
             ctx.minimum_version = ssl.TLSVersion.TLSv1_3
             reader, writer = await asyncio.open_connection(self.host, self.port, ssl=ctx,
                                                            server_hostname=self.server_hostname)
+            keepalive(writer)
             if self.ticket:
                 hello = {"v": 2, "client_id": self.client_id, "agent": self.agent, "mode": "ticket"}
             else:
@@ -173,7 +175,9 @@ class KiLocker:
                 if op != wire.PONG:
                     return f"{obj.get('code', 'connection_lost')}: {obj.get('message', '')}"
                 return None
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError as e:
+                if e.errno is not None:     # the socket's own ETIMEDOUT (keepalive): the link is dead
+                    return f"cannot reach KiLocker at {self.host}:{self.port}: {e}"
                 if self._writer is not None:
                     self._writer.transport.abort()
                 return f"no answer from KiLocker at {self.host}:{self.port} within {timeout} s"
@@ -233,6 +237,7 @@ class KiLocker:
                 first = {"app_sig": base64.b64encode(self.app_key.sign(app_proof_message(grant, host, challenge))).decode()}
             try:
                 conn._r, conn._w = await tcp
+                keepalive(conn._w)
             except (OSError, asyncio.TimeoutError) as e:
                 raise KiLockerError("provider_unreachable", f"cannot connect to {host}: {e}")
             conn._w.write(hello[2])
@@ -566,7 +571,9 @@ class DelegatedConnection:
             resp = Response(self, method, use_id)
             try:
                 await asyncio.wait_for(resp._read_head(), head_timeout)
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError as e:
+                if e.errno is not None:     # the socket's ETIMEDOUT (keepalive found the path dead), not ours
+                    raise
                 raise KiLockerError("provider_timeout", f"no response head from {self.host} within {head_timeout} s",
                                     phase="after_head", use_id=use_id)
             return resp
@@ -580,8 +587,8 @@ class DelegatedConnection:
         except OSError as e:
             self.reusable = False
             self.busy = False
-            if use_id is None:
-                raise
+            if use_id is None:              # before the head: the link to KiLocker (or the meter) failed
+                raise KiLockerError("connection_lost", f"connection to KiLocker failed: {e}", phase="before_head")
             raise KiLockerError("provider_closed", f"connection to {self.host} failed: {e}", phase="after_head",
                                 use_id=use_id)
         except BaseException:

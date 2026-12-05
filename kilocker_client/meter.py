@@ -26,6 +26,7 @@ import tempfile
 from cryptography.hazmat.primitives import hpke
 
 from . import wire
+from .net import keepalive
 from .tls import ResponseReader
 
 log = logging.getLogger("kilocker.meter")
@@ -188,6 +189,7 @@ class MeterLink:
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             r, w = await asyncio.wait_for(asyncio.open_connection(self.host, self.port, ssl=ctx,
                                                                   server_hostname=self.host), METER_TIMEOUT)
+            keepalive(w)
             self._writer = w
             self._task = asyncio.create_task(self._read_loop(r))
 

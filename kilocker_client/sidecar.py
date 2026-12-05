@@ -51,6 +51,7 @@ import uuid
 from . import __version__
 from . import meter, tickets
 from .delegate import KiLocker, KiLockerError, load_app_key, new_app_key
+from .net import keepalive
 
 log = logging.getLogger("kilocker.sidecar")
 
@@ -78,6 +79,10 @@ class BadRequest(Exception):
 
 class ClientGone(Exception):
     pass
+
+
+class CarryExpired(Exception):
+    """A request carried on after its local client left reached CARRY_MAX."""
 
 
 class Local:
@@ -167,6 +172,7 @@ class Sidecar:
             self.idle.setdefault((grant, host), []).append(c)
 
     async def handle(self, reader, writer):
+        keepalive(writer)       # the local client's connection is as silent as the provider's during a long answer
         try:
             while True:
                 try:
@@ -219,7 +225,7 @@ class Sidecar:
             except ClientGone:
                 await c.close()
                 return False
-            except TimeoutError:            # carried on for CARRY_MAX: given up (KiLocker's limit is the same)
+            except CarryExpired:            # carried on for CARRY_MAX: given up (KiLocker's limit is the same)
                 log.info("request carried on for %.0f s after the local client left; closed", CARRY_MAX)
                 await c.close()
                 return False
@@ -275,7 +281,7 @@ class Sidecar:
                     local.leave(resp.use_id)
         try:
             await self._while_client_there(local, relay(), carry)
-        except TimeoutError:
+        except CarryExpired:
             log.info("response carried on for %.0f s after the local client left; closed (use %s)", CARRY_MAX,
                      resp.use_id)
             await c.close()
@@ -299,7 +305,8 @@ class Sidecar:
     async def _while_client_there(local, coro, carry=False):
         """Run coro. If the local client hangs up first: app mode cancels it and raises ClientGone, so the provider
         connection and KiLocker's stream are released; ticket mode (`carry`) closes the local side and
-        lets coro run to its end, bounded by CARRY_MAX from the moment the client left (TimeoutError)."""
+        lets coro run to its end, bounded by CARRY_MAX from the moment the client left (CarryExpired). A socket's
+        own ETIMEDOUT (keepalive found the path dead) is a TimeoutError too, so the limit has its own exception."""
         task = asyncio.ensure_future(coro)
         try:
             while not local.gone:
@@ -311,7 +318,12 @@ class Sidecar:
                         task.cancel()
                         raise ClientGone()
                     local.leave()
-            return await asyncio.wait_for(task, max(0.0, CARRY_MAX - (time.monotonic() - local.left_at)))
+            try:
+                return await asyncio.wait_for(task, max(0.0, CARRY_MAX - (time.monotonic() - local.left_at)))
+            except TimeoutError as e:
+                if e.errno is None:
+                    raise CarryExpired() from None
+                raise
         except BaseException:
             task.cancel()
             raise

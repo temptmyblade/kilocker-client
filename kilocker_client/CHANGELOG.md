@@ -4,6 +4,24 @@ All notable changes to the KiLocker client (SDK and `kilocker-sidecar`) are reco
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] - 2026-12-05
+
+### Added
+- **TCP keepalive on every connection of a delegated call**: the link to KiLocker, the provider connection, the
+  meter link (ticket mode) and the sidecar's accepted local connections. Idle 60 s, then a probe every 60 s while
+  the peer answers; 5 unanswered probes 30 s apart end the connection (`kilocker_client/net.py`). While a provider
+  computes a long non-streamed answer these connections carry nothing for minutes, and NAT gateways, firewalls and
+  connection tracking forget flows that are silent that long (350 s on AWS), so the answer never arrived. A platform
+  that refuses one of the options keeps the connection (system defaults; logged once).
+
+### Changed
+- A path that dies while waiting for the response head now ends as `provider_closed` (502, phase `after_head`, with
+  the use id) within about 210 s, instead of `provider_timeout` (504) after `--head-timeout`.
+- A link to KiLocker that fails before the head ends as `connection_lost` (503, phase `before_head`; safe to re-send)
+  instead of the local connection closing without an answer.
+- Ticket mode: a dead path while a request is carried on after its local client left is no longer logged as the
+  `CARRY_MAX` limit.
+
 ## [0.5.3] - 2026-12-05
 
 ### Changed

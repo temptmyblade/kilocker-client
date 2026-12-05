@@ -1,0 +1,31 @@
+# The client on its own: the SDK and kilocker-sidecar, without the server.
+# Built from this directory:  pip install ./kilocker_client
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kilocker-client"
+dynamic = ["version"]
+description = "KiLocker client: use API keys you were granted without ever holding them (SDK and sidecar)"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+readme = "README.md"
+dependencies = ["cryptography>=50.0.1", "certifi>=2026.7.22"]
+
+[project.urls]
+Source = "https://github.com/temptmyblade/kilocker-client"
+Homepage = "https://kilocker.com"
+
+[project.scripts]
+kilocker-sidecar = "kilocker_client.sidecar:main"
+kilocker-upload = "kilocker_client.upload:main"
+
+[tool.setuptools]
+package-dir = {"kilocker_client" = "."}
+packages = ["kilocker_client"]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {attr = "kilocker_client.__version__"}

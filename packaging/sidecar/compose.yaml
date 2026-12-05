@@ -1,0 +1,33 @@
+# kilocker-sidecar beside your gateway, with docker compose.
+#
+# Put the app credentials from the KiLocker console in .env next to this file (never commit it):
+#   KILOCKER_CLIENT_ID=cli_...
+#   KILOCKER_CLIENT_SECRET=cks_...
+# and the app key (its private half) in ./app.key, made once with
+#   docker run --rm -v "$PWD:/k" -u "$(id -u)" kilocker-sidecar:0.2.0 --new-app-key /k/app.key
+# which prints the public key to paste into the app's page in the console. Keep app.key out of git.
+#
+# The sidecar has no "ports:" on purpose: only services on this compose network reach it.
+# Never publish 8787 to the host or the internet: whoever reaches it can use your grants.
+services:
+  gateway:
+    image: your-gateway:latest            # your service
+    environment:
+      # a call under grant gr_... goes to http://kilocker-sidecar:8787/<grant>/<provider host>/<path>
+      KILOCKER_SIDECAR_URL: http://kilocker-sidecar:8787
+    depends_on:
+      kilocker-sidecar:
+        condition: service_healthy        # the image's HEALTHCHECK: GET /healthz
+
+  kilocker-sidecar:
+    image: kilocker-sidecar:0.2.0
+    restart: unless-stopped
+    environment:
+      KILOCKER_CLIENT_ID: ${KILOCKER_CLIENT_ID:?set it in .env}
+      KILOCKER_CLIENT_SECRET: ${KILOCKER_CLIENT_SECRET:?set it in .env}
+      KILOCKER_APP_KEY_FILE: /run/secrets/kilocker_app_key
+    secrets: [kilocker_app_key]
+
+secrets:
+  kilocker_app_key:
+    file: ./app.key

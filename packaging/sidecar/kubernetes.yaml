@@ -1,0 +1,72 @@
+# kilocker-sidecar in your gateway's pod, on Kubernetes.
+#
+# The app credentials live in a Secret (create it from the console values, never commit them):
+#   kubectl create secret generic kilocker-client \
+#     --from-literal=KILOCKER_CLIENT_ID=cli_... --from-literal=KILOCKER_CLIENT_SECRET=cks_...
+# and the app key (made once with `kilocker-sidecar --new-app-key app.key`, public half pasted into the console):
+#   kubectl create secret generic kilocker-app-key --from-file=app.key
+#
+# Containers in a pod share localhost, so the sidecar listens on 127.0.0.1:8787 only: nothing outside
+# the pod can reach it, and there is no Service for it. Your gateway calls
+#   http://127.0.0.1:8787/<grant>/<provider host>/<path>
+# It runs as a native sidecar (an init container with restartPolicy: Always, Kubernetes 1.29+): it is
+# up and healthy before the gateway starts and stops after it. On older clusters, move it into
+# `containers:` and drop `restartPolicy`.
+# Probes call /healthz from inside the container (it listens on loopback, so an httpGet probe to the
+# pod IP could not reach it): 200 when KiLocker is reachable, 503 otherwise. The readiness probe takes
+# the whole pod out of its Service while the sidecar cannot reach KiLocker; drop it if this gateway
+# also serves traffic that does not go through KiLocker.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: gateway}
+  template:
+    metadata:
+      labels: {app: gateway}
+    spec:
+      initContainers:
+        - name: kilocker-sidecar
+          image: registry.example.com/kilocker-sidecar:0.2.0   # your private registry
+          restartPolicy: Always
+          env:
+            - {name: KILOCKER_LISTEN, value: "127.0.0.1:8787"}
+            - {name: KILOCKER_APP_KEY_FILE, value: /var/run/kilocker/app.key}
+          envFrom:
+            - secretRef: {name: kilocker-client}
+          startupProbe:
+            exec:
+              command: ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/healthz', timeout=12)"]
+            timeoutSeconds: 15
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command: ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/healthz', timeout=12)"]
+            timeoutSeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/healthz', timeout=12)"]
+            timeoutSeconds: 15
+            periodSeconds: 30
+            failureThreshold: 4
+          volumeMounts:
+            - {name: kilocker-app-key, mountPath: /var/run/kilocker, readOnly: true}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+      volumes:
+        - name: kilocker-app-key
+          secret: {secretName: kilocker-app-key, defaultMode: 0400}
+      containers:
+        - name: gateway
+          image: registry.example.com/your-gateway:latest
+          env:
+            - {name: KILOCKER_SIDECAR_URL, value: "http://127.0.0.1:8787"}

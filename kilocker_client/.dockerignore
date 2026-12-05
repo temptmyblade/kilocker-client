@@ -1,0 +1,5 @@
+# Build context of packaging/sidecar/Dockerfile: keep build leftovers out of the image
+build
+*.egg-info
+__pycache__
+.dockerignore

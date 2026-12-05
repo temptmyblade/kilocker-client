@@ -1,0 +1,36 @@
+# kilocker-sidecar as a systemd service, without containers.
+#
+# Install the client into its own virtualenv (Python 3.11+), from a clone of this repository:
+#   python3 -m venv /opt/kilocker-sidecar
+#   /opt/kilocker-sidecar/bin/pip install ./kilocker_client
+# Put the app credentials in /etc/kilocker/sidecar.env (owner root, mode 0600):
+#   KILOCKER_CLIENT_ID=cli_...
+#   KILOCKER_CLIENT_SECRET=cks_...
+# and the app key: /opt/kilocker-sidecar/bin/kilocker-sidecar --new-app-key /etc/kilocker/app.key
+# (prints the public key to paste into the console); systemd hands it to the service as a credential.
+# Then: cp kilocker-sidecar.service /etc/systemd/system/ && systemctl enable --now kilocker-sidecar
+# Check: curl -s http://127.0.0.1:8787/healthz
+#
+# It listens on 127.0.0.1:8787, for a gateway on the same machine. Never expose it beyond that machine.
+[Unit]
+Description=KiLocker sidecar
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/kilocker/sidecar.env
+Environment=KILOCKER_LISTEN=127.0.0.1:8787
+LoadCredential=app.key:/etc/kilocker/app.key
+Environment=KILOCKER_APP_KEY_FILE=%d/app.key
+ExecStart=/opt/kilocker-sidecar/bin/kilocker-sidecar
+Restart=always
+RestartSec=2
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target
